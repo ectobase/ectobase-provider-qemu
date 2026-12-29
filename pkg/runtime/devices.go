@@ -23,7 +23,7 @@ import (
 // Reserve one hotpluggable root port per guest device.
 const ports = 28
 
-// Check devices before taking an epoch or writing any part of the spec.
+// Check devices before committing an epoch or writing any part of the spec.
 // In particular a native connection can contain volume credentials.
 func validateDevices(spec *machine.MachineSpec) error {
 	if len(spec.Volumes)+len(spec.Interfaces) > ports {

@@ -5,6 +5,10 @@ package runtime
 
 import (
 	"context"
+	"regexp"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/ectobase/ectobase/eri/eristatus"
 	core "github.com/ectobase/ectobase/eri/gen/ectobase/eri/core/v1alpha1"
@@ -32,6 +36,11 @@ func (s *server) PrepareMigration(ctx context.Context, req *machine.PrepareMigra
 	return nil, s.migration(ctx, req.GetRef(), core.GrantMode_GRANT_MODE_MIGRATION_TARGET)
 }
 
+var attemptID = regexp.MustCompile(`^[a-zA-Z0-9-]{1,64}$`)
+
 func (s *server) Migrate(ctx context.Context, req *machine.MigrateRequest) (*machine.MigrateResponse, error) {
+	if req.GetTargetEndpoint() == "" || !attemptID.MatchString(req.GetAttemptId()) {
+		return nil, status.Error(codes.InvalidArgument, "migration requires a target endpoint and valid attempt ID")
+	}
 	return nil, s.migration(ctx, req.GetRef(), core.GrantMode_GRANT_MODE_ACTIVE)
 }

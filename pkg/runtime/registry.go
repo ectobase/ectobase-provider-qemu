@@ -70,19 +70,30 @@ func (s *server) inventory() ([]string, error) {
 	return slices.Sorted(maps.Keys(s.machines)), s.failed
 }
 
-func (s *server) admit(ctx context.Context, r *record, before subject.SubjectState) error {
+func (s *server) admit(ctx context.Context, r *record, before subject.SubjectState, known bool) error {
 	ref := r.Ref
-	if err := s.reserveID(r); err != nil {
+	// A conflicting holder must never be told to retry on a larger host.
+	// This grant stays private under the owner lock until commit.
+	if err := s.tracker.Acquire(ref.MachineId, ref.Id, ref.Epoch, subject.Mode(r.Mode)); err != nil {
 		return err
 	}
 	rollback := func(err error) error {
 		s.mu.Lock()
-		delete(s.machines, ref.Id)
+		if s.machines[ref.Id] == r {
+			delete(s.machines, ref.Id)
+		}
 		s.mu.Unlock()
+		if !known {
+			s.tracker.Forget(ref.MachineId)
+			return err
+		}
 		if restoreErr := s.tracker.Restore(ref.MachineId, before); restoreErr != nil {
 			return s.fail(status.Error(codes.Internal, "cannot roll back admission"))
 		}
 		return err
+	}
+	if err := s.reserveID(r); err != nil {
+		return rollback(err)
 	}
 	data, err := s.encode(ref.MachineId)
 	if err != nil {
@@ -150,8 +161,11 @@ func (s *server) reserveID(r *record) error {
 	if s.machines[ref.Id] != nil {
 		return eristatus.Conflict("execution id in use")
 	}
-	if owner, ok := s.released[ref.Id]; ok && owner != ref.MachineId {
+	if _, ok := s.released[ref.Id]; ok {
 		return eristatus.Conflict("execution id was deleted")
+	}
+	if err := validateDevices(r.Spec); err != nil {
+		return err
 	}
 	room := info.Totalram * uint64(info.Unit)
 	if r.Spec.Resources.CpuMillis > 255000 || r.memoryLimit() > room {
@@ -163,9 +177,6 @@ func (s *server) reserveID(r *record) error {
 			return eristatus.InsufficientCapacity("host memory is reserved")
 		}
 		room -= held.memoryLimit()
-	}
-	if err := s.tracker.Acquire(ref.MachineId, ref.Id, ref.Epoch, subject.Mode(r.Mode)); err != nil {
-		return err
 	}
 	s.machines[ref.Id] = r
 	return nil

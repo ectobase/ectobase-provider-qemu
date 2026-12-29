@@ -250,6 +250,31 @@ func TestStaleCreatePrecedesConflict(t *testing.T) {
 	}
 }
 
+func TestGrantConflictPrecedesCapacity(t *testing.T) {
+	client := machine.NewMachineRuntimeClient(endpoint(t))
+	active := create("active")
+	if _, err := client.CreateMachine(t.Context(), active); err != nil {
+		t.Fatal(err)
+	}
+	large, many := create("large"), create("many")
+	large.Spec.Resources.CpuMillis = 255001
+	for i := range 29 {
+		many.Spec.Volumes = append(many.Spec.Volumes, rawDisk("d"+strconv.Itoa(i)))
+	}
+	for _, req := range []*machine.CreateMachineRequest{large, many} {
+		if _, err := client.CreateMachine(t.Context(), req); eristatus.Reason(err) != eristatus.ReasonConflict {
+			t.Errorf("occupied epoch for %s: %v, want CONFLICT", req.Ref.Id, err)
+		}
+	}
+	if _, err := client.DeleteMachine(t.Context(), &machine.DeleteMachineRequest{Ref: active.Ref}); err != nil {
+		t.Fatal(err)
+	}
+	active.Spec.Resources.MemoryBytes = 1 << 62
+	if _, err := client.CreateMachine(t.Context(), active); eristatus.Reason(err) != eristatus.ReasonConflict {
+		t.Errorf("retired ID: %v, want CONFLICT", err)
+	}
+}
+
 func TestDeleteSupersedesLateCreate(t *testing.T) {
 	client := machine.NewMachineRuntimeClient(endpoint(t))
 	for _, id := range []string{"before", "after"} {
@@ -385,6 +410,29 @@ func TestDeleteRequiresOriginalStateDirectory(t *testing.T) {
 	probe, err := identity.NewIdentityClient(conn).Probe(t.Context(), &identity.ProbeRequest{})
 	if err != nil || probe.GetReady() {
 		t.Fatalf("probe = %v, %v", probe, err)
+	}
+}
+
+func TestOfflineHostValidatesMigrate(t *testing.T) {
+	client := machine.NewMachineRuntimeClient(endpoint(t))
+	active := create("source")
+	if _, err := client.CreateMachine(t.Context(), active); err != nil {
+		t.Fatal(err)
+	}
+	req := &machine.MigrateRequest{Ref: active.Ref, TargetEndpoint: "test://target"}
+	for _, id := range []string{"", "a_b", strings.Repeat("x", 65)} {
+		req.AttemptId = id
+		if _, err := client.Migrate(t.Context(), req); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("attempt %q: %v, want InvalidArgument", id, err)
+		}
+	}
+	req.AttemptId = strings.Repeat("A-b1", 16)
+	if _, err := client.Migrate(t.Context(), req); eristatus.Reason(err) != eristatus.ReasonUnsupported {
+		t.Errorf("valid attempt: %v, want UNSUPPORTED", err)
+	}
+	req.TargetEndpoint = ""
+	if _, err := client.Migrate(t.Context(), req); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("missing endpoint: %v, want InvalidArgument", err)
 	}
 }
 

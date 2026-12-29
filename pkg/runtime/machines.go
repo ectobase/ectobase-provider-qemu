@@ -47,7 +47,7 @@ func (s *server) CreateMachine(ctx context.Context, req *machine.CreateMachineRe
 	defer unlock()
 	// ERI checks staleness before deciding if a holder is a replay or a
 	// conflict. The same snapshot lets us undo a refused new admission.
-	before, _ := s.tracker.Snapshot(ref.MachineId)
+	before, known := s.tracker.Snapshot(ref.MachineId)
 	if ref.Epoch < before.Active {
 		return nil, eristatus.StaleEpoch("machine has a newer active epoch")
 	}
@@ -64,12 +64,9 @@ func (s *server) CreateMachine(ctx context.Context, req *machine.CreateMachineRe
 	if len(spec.UserData) > configdisk.MaxUserData {
 		return nil, status.Error(codes.InvalidArgument, "user data exceeds 1 MiB")
 	}
-	if err := validateDevices(spec); err != nil {
-		return nil, err
-	}
 	r := &record{CreateMachineRequest: req}
 	r.Starting = spec.Power == machine.Power_POWER_ON && req.Mode == core.GrantMode_GRANT_MODE_ACTIVE
-	if err := s.admit(ctx, r, before); err != nil {
+	if err := s.admit(ctx, r, before, known); err != nil {
 		return nil, err
 	}
 	got, err := s.observe(ctx, r)

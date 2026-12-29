@@ -20,7 +20,8 @@ import (
 
 func (h *host) console(t *testing.T, ref *machine.MachineRef) (machine.MachineRuntime_ConsoleClient, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	// Linux keeps the same session through firmware, boot and both ejects.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	t.Cleanup(cancel)
 	c, err := h.client().Console(ctx)
 	if err != nil {
@@ -72,13 +73,7 @@ func blockedConsole(t *testing.T) (*host, *machine.MachineRef, machine.MachineRu
 	if _, err := h.client().CreateMachine(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
-	until := time.Now().Add(5 * time.Second)
-	for !booted(t, v) {
-		if time.Now().After(until) {
-			t.Fatal("no boot marker")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForBootMarker(t, v)
 	first, err := h.console(t, req.Ref)
 	if err != nil {
 		t.Fatal(err)

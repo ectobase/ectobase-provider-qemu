@@ -66,7 +66,7 @@ func (s *server) DetachInterface(ctx context.Context, req *machine.DetachInterfa
 	if i >= 0 && id != r.Spec.Interfaces[i].AttachmentId {
 		return nil, eristatus.Conflict("different attachment for this interface name")
 	}
-	d := networkDevice{&machine.Interface{Name: req.Name}}
+	d := networkDevice{&machine.Interface{Name: req.Name, AttachmentId: id}}
 	if i >= 0 {
 		d = networkDevice{r.Spec.Interfaces[i]}
 	}

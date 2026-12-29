@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net"
 	"os"
@@ -24,9 +25,23 @@ type networkDevice struct{ *machine.Interface }
 
 func (d networkDevice) key() string { return "nic-" + d.GetName() }
 
-func (d networkDevice) identity() (string, string) {
+// Names and MACs can be reused. Bind the QEMU backend to the attachment
+// that owns the queues, or to the staged TAP for callers without IDs.
+func (d networkDevice) backend() string {
+	identity := "id:" + d.AttachmentId
+	if d.AttachmentId == "" {
+		identity = "tap:" + d.GetDevice().GetTap().GetName()
+	}
+	digest := sha256.Sum256(fmt.Appendf(nil, "%q %q", d.Name, identity))
+	return fmt.Sprintf("net-%x", digest[:12])
+}
+
+func (d networkDevice) confirm(m *monitor) error {
 	mac, _ := net.ParseMAC(d.GetMac())
-	return "mac", mac.String()
+	if err := m.checkProperty(d, "mac", mac.String()); err != nil {
+		return err
+	}
+	return m.checkProperty(d, "netdev", d.backend())
 }
 
 func (d networkDevice) addTo(spec *machine.MachineSpec) {
@@ -65,7 +80,7 @@ func (d networkDevice) plug(_ context.Context, m *monitor, port int) error {
 		}
 		names = append(names, name)
 	}
-	backend := "net-" + n.Name
+	backend := d.backend()
 	if err := m.execute("netdev_add", map[string]any{"type": "tap", "id": backend, "fds": strings.Join(names, ":"), "vhost": false}, nil); err != nil {
 		return status.Errorf(codes.Unavailable, "add TAP backend: %v", err)
 	}
@@ -89,7 +104,7 @@ func (d networkDevice) plug(_ context.Context, m *monitor, port int) error {
 
 func (d networkDevice) release(m *monitor, _ int) error {
 	n := d.Interface
-	err := m.execute("netdev_del", map[string]any{"id": "net-" + n.Name}, nil)
+	err := m.execute("netdev_del", map[string]any{"id": d.backend()}, nil)
 	if err == nil {
 		return nil
 	}

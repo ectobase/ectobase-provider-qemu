@@ -57,6 +57,17 @@ func booted(t *testing.T, v *machine.Volume) bool {
 	return bytes.HasPrefix(data, []byte("QEMU booted"))
 }
 
+func waitForBootMarker(t *testing.T, v *machine.Volume) {
+	t.Helper()
+	until := time.Now().Add(5 * time.Second)
+	for !booted(t, v) {
+		if time.Now().After(until) {
+			t.Fatal("no boot marker")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestGuestBootsSelectedVolume(t *testing.T) {
 	checkBoot(t, newHost(t), true)
 }
@@ -153,6 +164,30 @@ func TestHotDiskIdentity(t *testing.T) {
 		if got := h.disks(t, req.Ref.Id); len(got) != 2 || got[second.Name] != second.Serial {
 			t.Fatalf("QEMU disks after hotplug and restart = %v", got)
 		}
+	}
+}
+
+func TestDiskRetryChecksOpenedFile(t *testing.T) {
+	h := newHost(t)
+	req := poweredOn()
+	if _, err := h.client().CreateMachine(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	disk := bootDisk(t, "extra")
+	attach := &machine.AttachVolumeRequest{Ref: req.Ref, Volume: disk, Order: 1}
+	if _, err := h.client().AttachVolume(t.Context(), attach); err != nil {
+		t.Fatal(err)
+	}
+	// QEMU retains its open descriptor when staging replaces the path.
+	// Even the same ERI spec then names a different file.
+	h.kill(t)
+	if err := os.Rename(bootDisk(t, "extra").Device.GetBlockPath(), disk.Device.GetBlockPath()); err != nil {
+		t.Fatal(err)
+	}
+	h.start(t)
+	attach.Order++
+	if _, err := h.client().AttachVolume(t.Context(), attach); status.Code(err) != codes.AlreadyExists {
+		t.Fatalf("retry on a replaced staging path: %v, want CONFLICT", err)
 	}
 }
 
@@ -433,12 +468,22 @@ func TestFailedPlugReleasesItsName(t *testing.T) {
 }
 
 func TestInterruptedPlugChecksDiskIdentity(t *testing.T) {
+	for _, mode := range []string{"different serial", "same serial", "no serial"} {
+		t.Run(mode, func(t *testing.T) { interruptedDisk(t, mode) })
+	}
+}
+
+func interruptedDisk(t *testing.T, mode string) {
+	t.Helper()
 	h := newHost(t)
 	req := poweredOn()
 	if _, err := h.client().CreateMachine(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
 	disk := bootDisk(t, "extra")
+	if mode == "no serial" {
+		disk.Serial = ""
+	}
 	path := disk.Device.GetBlockPath()
 	if err := os.Rename(path, path+".held"); err != nil {
 		t.Fatal(err)
@@ -449,8 +494,14 @@ func TestInterruptedPlugChecksDiskIdentity(t *testing.T) {
 	}
 	h.kill(t)
 	other := bootDisk(t, "extra")
-	other.Serial = "wrong-disk"
+	other.Serial = disk.Serial
+	if mode == "different serial" {
+		other.Serial = "wrong-disk"
+	}
 	h.plugUnrecorded(t, req.Ref.Id, other)
+	if err := os.Rename(path+".held", path); err != nil {
+		t.Fatal(err)
+	}
 	h.start(t)
 	if _, err := h.client().AttachVolume(t.Context(), attach); status.Code(err) != codes.AlreadyExists {
 		t.Errorf("adopted a different disk on retry: %v", err)

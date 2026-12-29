@@ -39,17 +39,14 @@ func repeated[T attachment](devices []T, want T) (bool, error) {
 // can have different lifetimes across a crash or guest-assisted eject.
 type device interface {
 	key() string
-	identity() (property, value string)
+	confirm(*monitor) error
 	addTo(*machine.MachineSpec)
 	removeFrom(*machine.MachineSpec)
 	plug(context.Context, *monitor, int) error
 	release(*monitor, int) error
 }
 
-// A QOM path identifies a slot by name. Check the guest-visible identity
-// too before crediting an earlier device_add to this request.
-func (m *monitor) confirm(d device) error {
-	property, want := d.identity()
+func (m *monitor) checkProperty(d device, property, want string) error {
 	if want == "" {
 		return nil
 	}
@@ -65,7 +62,7 @@ func (m *monitor) confirm(d device) error {
 
 func (m *monitor) ensureDevice(ctx context.Context, d device, port int, present bool) error {
 	if present {
-		return m.confirm(d)
+		return d.confirm(m)
 	}
 	// A previous attempt can have created a backend without a frontend.
 	if err := d.release(m, port); err != nil {
@@ -108,7 +105,7 @@ func (s *server) settlePlugs(r *record, m *monitor) error {
 			continue
 		}
 		if attached[d.key()] {
-			if err := m.confirm(d); err != nil {
+			if err := d.confirm(m); err != nil {
 				return status.Error(codes.Unavailable, "cannot confirm attached device")
 			}
 		} else {

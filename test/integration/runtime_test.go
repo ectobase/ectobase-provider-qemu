@@ -193,13 +193,7 @@ func TestLongStateDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.crash(t)
-	until := time.Now().Add(5 * time.Second)
-	for !booted(t, req.Spec.Volumes[0]) {
-		if time.Now().After(until) {
-			t.Fatal("no boot marker")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForBootMarker(t, req.Spec.Volumes[0])
 	c, err := h.console(t, req.Ref)
 	if err != nil {
 		t.Fatal(err)

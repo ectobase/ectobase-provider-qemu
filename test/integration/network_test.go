@@ -115,6 +115,33 @@ func TestFailedTapIsNotAnAttachment(t *testing.T) {
 	}
 }
 
+func TestInterruptedPlugChecksNetworkBackend(t *testing.T) {
+	h := startHost(t, tapSetup)
+	req := poweredOn()
+	if _, err := h.client().CreateMachine(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	n := stagedTap("lan", "missing", "02:00:00:01:02:06")
+	attach := &machine.AttachInterfaceRequest{Ref: req.Ref, Interface: n}
+	if _, err := h.client().AttachInterface(t.Context(), attach); status.Code(err) != codes.Unavailable {
+		t.Fatal(err)
+	}
+	h.kill(t)
+	// A stale backend can reuse both the interface name and guest MAC.
+	h.inspect(t, req.Ref.Id, func(q query) {
+		q("netdev_add", map[string]any{"type": "hubport", "id": "net-lan", "hubid": 0}, nil)
+		q("device_add", map[string]any{"driver": "virtio-net-pci", "id": "nic-lan", "bus": "port1", "netdev": "net-lan", "mac": n.Mac}, nil)
+	})
+	h.start(t)
+	if _, err := h.client().AttachInterface(t.Context(), attach); status.Code(err) != codes.AlreadyExists {
+		t.Errorf("adopted a different backend on retry: %v", err)
+	}
+	got, err := h.client().GetMachine(t.Context(), &machine.GetMachineRequest{Id: req.Ref.Id})
+	if err == nil && len(got.GetMachine().GetInterfaces()) != 0 {
+		t.Error("reported a different network as our attachment")
+	}
+}
+
 func TestDetachClosesInterruptedQueueTransfer(t *testing.T) {
 	h := startHost(t, tapSetup)
 	req := poweredOn()

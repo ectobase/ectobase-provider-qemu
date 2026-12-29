@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/ectobase/ectobase-provider-qemu/internal/blockio"
+	"github.com/ectobase/ectobase/eri/eristatus"
 	machine "github.com/ectobase/ectobase/eri/gen/ectobase/eri/machine/v1alpha1"
 )
 
@@ -33,8 +34,45 @@ func diskNode(name string) string {
 
 type volumeDevice struct{ *machine.Volume }
 
-func (d volumeDevice) key() string                { return "disk-" + d.GetName() }
-func (d volumeDevice) identity() (string, string) { return "serial", d.GetSerial() }
+func (d volumeDevice) key() string { return "disk-" + d.GetName() }
+
+// A serial can be empty or shared. Tag the file node from the descriptor
+// actually passed to QEMU. The raw node stays addressable by name alone
+// so DetachVolume can still remove an otherwise unrecorded disk.
+func (d volumeDevice) fileNode(info os.FileInfo) string {
+	st := info.Sys().(*syscall.Stat_t)
+	digest := sha256.Sum256(fmt.Appendf(nil, "%q %q %t %d:%d:%d", d.Name, d.AttachmentId, d.ReadOnly, st.Dev, st.Ino, st.Rdev))
+	return fmt.Sprintf("staged-%x", digest[:12])
+}
+
+func (d volumeDevice) confirm(m *monitor) error {
+	if err := m.checkProperty(d, "serial", d.Serial); err != nil {
+		return err
+	}
+	info, err := os.Stat(d.Device.GetBlockPath())
+	if err != nil {
+		return status.Error(codes.Unavailable, "cannot verify the staged disk")
+	}
+	// query-blockstats ties each virtio frontend to its raw node and
+	// that node's underlying file in a single monitor reply.
+	var disks []struct {
+		Qdev   string
+		Node   string `json:"node-name"`
+		Parent struct {
+			Node string `json:"node-name"`
+		}
+	}
+	if err := m.execute("query-blockstats", nil, &disks); err != nil {
+		return status.Errorf(codes.Unavailable, "inspect disk backing: %v", err)
+	}
+	for _, disk := range disks {
+		if disk.Qdev == "/machine/peripheral/"+d.key()+"/virtio-backend" &&
+			disk.Node == diskNode(d.Name) && disk.Parent.Node == d.fileNode(info) {
+			return nil
+		}
+	}
+	return eristatus.Conflict("guest disk has a different backing")
+}
 
 func (d volumeDevice) addTo(spec *machine.MachineSpec) {
 	spec.Volumes = append(slices.Clone(spec.Volumes), d.Volume)
@@ -95,7 +133,7 @@ func (d volumeDevice) plug(ctx context.Context, m *monitor, port int) error {
 	node := diskNode(v.Name)
 	err = m.execute("blockdev-add", map[string]any{
 		"node-name": node, "driver": "raw", "read-only": v.ReadOnly,
-		"file": map[string]any{"driver": driver, "filename": "/dev/fdset/" + strconv.Itoa(port), "read-only": v.ReadOnly, "cache": map[string]any{"direct": true}},
+		"file": map[string]any{"driver": driver, "node-name": d.fileNode(opened), "filename": "/dev/fdset/" + strconv.Itoa(port), "read-only": v.ReadOnly, "cache": map[string]any{"direct": true}},
 	}, nil)
 	releaseErr := m.execute("remove-fd", set, nil)
 	if err != nil {

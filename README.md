@@ -120,7 +120,7 @@ its own provider and uses private state, sockets and units.
 | `make fmt lint test` | Formatting, vet, lint, Go race tests, Identity conformance and ERI calls over gRPC. |
 | `make test-integration` | A real guest, KVM and TCG, serial I/O, retries, crashes, disk access, first boot and shutdown. Requires a systemd user bus. Use `make test-integration testargs=-run=TestTCGGuest` without KVM. |
 | `make test-network` | The integration tests plus real TAP queues and a full state disk. Requires unprivileged user, mount and network namespaces and `/dev/net/tun`. |
-| `make test-uefi` | Boot the Cloud Hypervisor provider's Linux guest under OVMF and check the digest Linux reads from its config disk. |
+| `make test-uefi` | Boot the Cloud Hypervisor provider's Linux guest under OVMF. Check the first-boot data digest and confirm disk hotplug and eject from inside Linux. |
 | `make test-host` | A disposable NixOS host with system units, a mapped block device and delayed I/O. Requires KVM for the outer VM. |
 | `make test-conformance` | The selected [shared ERI cases][suite] for this runtime on two provider instances. Same prerequisites as the network tests. |
 | `make test-simulator` | One cell with a QEMU host and a Cloud Hypervisor host. Requires KVM, a systemd user bus and the Nix shell. |

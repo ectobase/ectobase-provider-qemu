@@ -71,6 +71,13 @@ func provider(t *testing.T, program, firmware string, flags ...string) *grpc.Cli
 	}
 	name := "eq" + rand.Text()[:10]
 	t.Cleanup(func() {
+		if t.Failed() {
+			// A later scheduling retry can hide the first VMM exit.
+			logs := exec.Command("journalctl", "--user", "--no-pager", "-n", "25", "-u", name+"-*.service")
+			if b, err := logs.CombinedOutput(); err == nil {
+				t.Logf("%s guest units: %s", name, b)
+			}
+		}
 		_ = exec.Command("systemctl", "--user", "stop", name+".slice").Run()
 		_ = os.RemoveAll(dir)
 	})
@@ -360,12 +367,14 @@ type handoffs struct {
 	starts, releases map[string]int
 }
 
-func (h *handoffs) first(events map[string]int, id string) {
+func (h *handoffs) first(events map[string]int, id string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if events[id] == 0 {
-		events[id] = 1 + len(h.starts) + len(h.releases)
+	if events[id] != 0 {
+		return false
 	}
+	events[id] = 1 + len(h.starts) + len(h.releases)
+	return true
 }
 
 type observedRuntime struct {
@@ -374,10 +383,18 @@ type observedRuntime struct {
 }
 
 func (c observedRuntime) Invoke(ctx context.Context, method string, req, reply any, opts ...grpc.CallOption) error {
-	if create, ok := req.(*machine.CreateMachineRequest); ok {
-		c.order.first(c.order.starts, create.Ref.Id)
-	}
+	create, creating := req.(*machine.CreateMachineRequest)
+	first := creating && c.order.first(c.order.starts, create.Ref.Id)
 	err := c.ClientConnInterface.Invoke(ctx, method, req, reply, opts...)
+	if first || creating && err != nil {
+		result := reply.(*machine.CreateMachineResponse)
+		// Record only the execution ID, state and error. The Machine can
+		// contain credentials and the original request can include secrets.
+		fmt.Fprintf(os.Stderr, "CreateMachine %s: %s, %v\n", create.Ref.Id, result.GetMachine().GetState(), err)
+	}
+	if power, ok := req.(*machine.UpdatePowerRequest); ok && err != nil {
+		fmt.Fprintf(os.Stderr, "UpdatePower %s: %s, %v\n", power.Ref.Id, power.Power, err)
+	}
 	if del, ok := req.(*machine.DeleteMachineRequest); ok && (err == nil || status.Code(err) == codes.NotFound) {
 		c.order.first(c.order.releases, del.Ref.Id)
 	}

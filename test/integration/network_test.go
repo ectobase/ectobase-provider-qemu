@@ -22,11 +22,12 @@ import (
 	machine "github.com/ectobase/ectobase/eri/gen/ectobase/eri/machine/v1alpha1"
 )
 
-// Only the provider sees this private namespace. The VMM runs in
-// its own systemd unit and must receive open queues from it.
+// Only the provider sees this private namespace. As a plugin would,
+// grant the TAP to the provider's mapped UID. The VMM runs in its own
+// systemd unit and must receive open queues from the provider.
 const tapSetup = `
 for i in 0 1; do
-	ip tuntap add dev eqtest$i mode tap vnet_hdr multi_queue
+	ip tuntap add dev eqtest$i mode tap vnet_hdr multi_queue user 0
 	ip link set eqtest$i up
 done`
 

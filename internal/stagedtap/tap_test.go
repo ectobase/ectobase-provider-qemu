@@ -22,6 +22,7 @@ func TestOnlyExistingTap(t *testing.T) {
 		}
 		cmd := exec.CommandContext(t.Context(), "unshare", "--user", "--map-root-user", "--net", "--", "sh", "-ec", `
 			ip tuntap add dev existing mode tap vnet_hdr user 0
+			ip tuntap add dev multi mode tap vnet_hdr multi_queue user 0
 			exec "$@"
 		`, "test", exe, "-test.run=^TestOnlyExistingTap$")
 		cmd.Env = append(os.Environ(), "QEMU_TEST_TAP_NAMESPACE=1")
@@ -37,6 +38,11 @@ func TestOnlyExistingTap(t *testing.T) {
 		t.Fatal("opening queues created the missing device")
 	}
 	files, err := stagedtap.Open("existing", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tapdev.Close(files)
+	files, err = stagedtap.Open("multi", 2)
 	if err != nil {
 		t.Fatal(err)
 	}

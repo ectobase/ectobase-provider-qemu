@@ -50,7 +50,7 @@ func (d networkDevice) plug(_ context.Context, m *monitor, port int) error {
 	queues := max(1, int(tap.Queues))
 	files, err := stagedtap.Open(tap.Name, queues)
 	if err != nil {
-		return status.Error(codes.Unavailable, "cannot open TAP queues")
+		return status.Errorf(codes.Unavailable, "cannot open TAP queues: %v", err)
 	}
 	defer tapdev.Close(files)
 	again, err := net.InterfaceByName(tap.Name)

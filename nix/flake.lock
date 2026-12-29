@@ -1,0 +1,63 @@
+{
+  "nodes": {
+    "cloud-hypervisor": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798478479,
+        "narHash": "sha256-Z5tLrrqpiaxHwzsjwai1SCofk6+py+kIPiMz2vJDUbY=",
+        "owner": "ectobase",
+        "repo": "ectobase-provider-cloud-hypervisor",
+        "rev": "1def39304362a7b93286c47ded457fd6c3b2b9fd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ectobase",
+        "repo": "ectobase-provider-cloud-hypervisor",
+        "rev": "1def39304362a7b93286c47ded457fd6c3b2b9fd",
+        "type": "github"
+      }
+    },
+    "ectobase": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798490425,
+        "narHash": "sha256-rvUeEzQDNmBt/lNAK/89hBL7U+vGIlm5Ysk2WcSAAOU=",
+        "owner": "ectobase",
+        "repo": "ectobase",
+        "rev": "5a3ed483d59f53855d3ff771a155c9094405f35f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ectobase",
+        "repo": "ectobase",
+        "rev": "5a3ed483d59f53855d3ff771a155c9094405f35f",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1798271609,
+        "narHash": "sha256-RyqXT19cGiIB62mtaHsO+FqelbvC+LbF0q211xQyCxY=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "08188e72276848880a783b2a36619fe3766f3173",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "cloud-hypervisor": "cloud-hypervisor",
+        "ectobase": "ectobase",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

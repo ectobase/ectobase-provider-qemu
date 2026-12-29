@@ -6,14 +6,14 @@ Cloud Hypervisor versions and omit the QEMU version. The source and command-line
 [ectobase's Cloud Hypervisor v55.0.0][pinned] and QEMU 11.1.2. There are no
 hardware results here for that pair.
 
-## What worked upstream
+## What upstream reports show
 
 | Setup | Cloud Hypervisor | QEMU |
 |---|---|---|
-| [AMD EPYC, whole RTX 4090][hmm], Ubuntu 24.04 guest, Linux 6.8.0-147, NVIDIA open driver 580.178.04 | On v51.1 and v54.0, `nvidia-smi` worked but CUDA initialization failed with heterogeneous memory management (HMM) enabled. Reserving 64 GiB of address space for memory hotplug let CUDA start. | With q35 and HMM enabled, CUDA started in all 11 trials. |
-| NVIDIA L40S-1Q vGPU, Ubuntu 22.04 host, SR-IOV with a mediated device (`mdev`) | The guest driver [failed to load on a modified v50.0][mdev-ch]. | [Guest `nvidia-smi` showed the profile][mdev-qemu] with driver 580.105.08. No workload result. |
-| [NVIDIA L40S-1Q vGPU][vf], Ubuntu 24.04 host, Linux 6.8.0-90, NVIDIA's VFIO driver for an SR-IOV virtual function | On v49.0 the guest driver 580.105.08 failed to load. | The driver installed and the host showed an assignment. The guest saw no device. Usability remains unknown. |
-| Intel Gen 6–9 integrated GPU as the primary VGA display with a legacy option ROM | [Upstream declined the required LPC bridge and VGA support][igd-ch]. The [v55 device options][device] lack this mode. | [QEMU documents legacy support][igd-qemu] with i440fx, compatible firmware, a ROM and guest address `00:02.0`. This does not apply to q35. |
+| [AMD EPYC, whole RTX 4090][hmm], Ubuntu 24.04 guest, Linux 6.8.0-147, NVIDIA open driver 580.178.04 | On v51.1 and v54.0, the report shows a working `nvidia-smi` and a CUDA initialization failure with heterogeneous memory management (HMM) enabled. Reserving 64 GiB of address space for memory hotplug lets CUDA start. | With q35 and HMM enabled, CUDA starts in all 11 trials. |
+| NVIDIA L40S-1Q vGPU, Ubuntu 22.04 host, SR-IOV with a mediated device (`mdev`) | The guest driver [fails to load on a modified v50.0][mdev-ch]. | [Guest `nvidia-smi` shows the profile][mdev-qemu] with driver 580.105.08. No workload result. |
+| [NVIDIA L40S-1Q vGPU][vf], Ubuntu 24.04 host, Linux 6.8.0-90, NVIDIA's VFIO driver for an SR-IOV virtual function | On v49.0 the guest driver 580.105.08 fails to load. | The driver installs and the host shows an assignment. The guest sees no device. Usability remains unknown. |
+| Intel Gen 6–9 integrated GPU as the primary VGA display with a legacy option ROM | [Upstream declines the required LPC bridge and VGA support][igd-ch]. The [v55 device options][device] lack this mode. | [QEMU documents legacy support][igd-qemu] with i440fx, compatible firmware, a ROM and guest address `00:02.0`. This does not apply to q35. |
 
 The RTX report traces the failure to insufficient free guest physical address space
 for HMM. Cloud Hypervisor v55 [divides the full 64-bit device window among PCI

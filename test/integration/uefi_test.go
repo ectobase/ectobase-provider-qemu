@@ -35,7 +35,7 @@ func TestSharedUEFIGuest(t *testing.T) {
 	if err := os.Chmod(path, 0600); err != nil {
 		t.Fatal(err)
 	}
-	h := startHost(t, "", "--firmware="+firmware)
+	h := startHost(t, tapSetup+"\nip addr add 192.0.2.1/30 dev eqtest0", "--firmware="+firmware)
 	req := poweredOn()
 	req.Spec.Power = machine.Power_POWER_OFF
 	req.Spec.Resources.MemoryBytes = 768 << 20
@@ -76,22 +76,76 @@ func TestSharedUEFIGuest(t *testing.T) {
 		// cannot confirm discovery or answer the PCIe eject request.
 		linuxDisk(t, serial, true)
 		detach := &machine.DetachVolumeRequest{Ref: req.Ref, Name: disk.Name, AttachmentId: disk.AttachmentId, Order: 2}
-		until := time.Now().Add(6 * time.Second)
-		for {
+		awaitEject(t, func() error {
 			_, err := h.client().DetachVolume(t.Context(), detach)
-			if err == nil {
-				break
-			}
-			if status.Code(err) != codes.Unavailable || time.Now().After(until) {
-				t.Fatal(err)
-			}
-			time.Sleep(100 * time.Millisecond)
 			detach.Order++
-		}
+			return err
+		})
 		linuxDisk(t, serial, false)
+	})
+	t.Run("HotNetwork", func(t *testing.T) {
+		nic := stagedTap("lan", "eqtest0", "02:00:00:01:02:03")
+		if _, err := h.client().AttachInterface(t.Context(), &machine.AttachInterfaceRequest{Ref: req.Ref, Interface: nic}); err != nil {
+			t.Fatal(err)
+		}
+		// The initramfs has one virtio NIC and no interface renaming.
+		linuxCheck(t, serial, `
+for i in $(seq 1 50); do
+    test -f /sys/class/net/eth0/address && break
+    sleep 0.1
+done
+grep -qx 02:00:00:01:02:03 /sys/class/net/eth0/address &&
+grep -qx 1450 /sys/class/net/eth0/mtu &&
+ip addr add 192.0.2.2/30 dev eth0 &&
+ip link set eth0 up &&
+ping -c 1 -W 2 192.0.2.1`)
+		detach := &machine.DetachInterfaceRequest{Ref: req.Ref, Name: nic.Name, AttachmentId: nic.AttachmentId}
+		awaitEject(t, func() error {
+			_, err := h.client().DetachInterface(t.Context(), detach)
+			return err
+		})
+		linuxCheck(t, serial, "test -e /sys/class/net/lo && test ! -e /sys/class/net/eth0")
 	})
 	if _, err := h.client().DeleteMachine(t.Context(), &machine.DeleteMachineRequest{Ref: req.Ref}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func awaitEject(t *testing.T, detach func() error) {
+	t.Helper()
+	until := time.Now().Add(6 * time.Second)
+	for {
+		err := detach()
+		if err == nil {
+			return
+		}
+		if status.Code(err) != codes.Unavailable || time.Now().After(until) {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func linuxCheck(t *testing.T, serial machine.MachineRuntime_ConsoleClient, script string) {
+	t.Helper()
+	// Expand the result in Linux so terminal echo cannot satisfy the check.
+	cmd := "\nif (\n" + script + "\n); then rc=ok; else rc=failed; fi; echo CHECK-$rc-END\n"
+	if err := serial.Send(typeBytes([]byte(cmd))); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	for {
+		msg, err := serial.Recv()
+		if err != nil || out.Len() > 8192 {
+			t.Fatalf("no result from Linux: %v, %s", err, out.Bytes())
+		}
+		out.Write(msg.GetStdout())
+		if bytes.Contains(out.Bytes(), []byte("CHECK-ok-END")) {
+			return
+		}
+		if bytes.Contains(out.Bytes(), []byte("CHECK-failed-END")) {
+			t.Fatalf("Linux check failed: %s", out.Bytes())
+		}
 	}
 }
 
@@ -102,25 +156,12 @@ func linuxDisk(t *testing.T, serial machine.MachineRuntime_ConsoleClient, presen
 	if present {
 		want = "present"
 	}
-	cmd := "\nseen=unknown; for i in $(seq 1 50); do " +
-		"grep -qx linux-uefi /sys/block/vd*/serial || break; " +
-		"if grep -qx qemu-hotplug /sys/block/vd*/serial; then seen=present; else seen=gone; fi; " +
-		"[ \"$seen\" = " + want + " ] && break; sleep 0.1; done; echo DISK-$seen-END\n"
-	if err := serial.Send(typeBytes([]byte(cmd))); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	for {
-		msg, err := serial.Recv()
-		if err != nil || out.Len() > 8192 {
-			t.Fatalf("no disk result from Linux: %v, %s", err, out.Bytes())
-		}
-		out.Write(msg.GetStdout())
-		if bytes.Contains(out.Bytes(), []byte("DISK-"+want+"-END")) {
-			return
-		}
-		if bytes.Contains(out.Bytes(), []byte("DISK-present-END")) || bytes.Contains(out.Bytes(), []byte("DISK-gone-END")) || bytes.Contains(out.Bytes(), []byte("DISK-unknown-END")) {
-			t.Fatalf("expected disk %s: %s", want, out.Bytes())
-		}
-	}
+	linuxCheck(t, serial, fmt.Sprintf(`
+for i in $(seq 1 50); do
+    grep -qx linux-uefi /sys/block/vd*/serial || exit 1
+    if grep -qx qemu-hotplug /sys/block/vd*/serial; then seen=present; else seen=gone; fi
+    test "$seen" = %s && exit 0
+    sleep 0.1
+done
+exit 1`, want))
 }

@@ -93,6 +93,9 @@ device setup and process isolation itself.
    `--slice`, acceleration and firmware. It checks the unit stamps and inspects
    QEMU. Reading inventory never starts a guest. Retry the original request to
    finish a pending start. A lost running guest is terminal for that execution.
+   Keep each staged disk and TAP in place until detach succeeds. On a plug
+   retry, the runtime checks the backing file or network attachment in QEMU.
+   A matching serial number or MAC alone cannot identify the device.
 3. Power off or delete through ERI. Both stop the unit directly, without a
    graceful guest shutdown. Quiesce applications before a planned stop. The
    runtime checks that no VMM task remains. A timeout is inconclusive. The
@@ -135,9 +138,10 @@ private Linux disk for each synthetic volume path. Central places two
 Machines, one per host. Linux answers over both serial consoles. After one
 Machine is deleted, draining each host in turn moves the other Machine to
 Cloud Hypervisor and back to QEMU. The test checks that the source acknowledges
-deletion before the destination receives its first create request. It also
-checks a higher epoch, an empty source inventory and the original disk marker
-after each cold boot.
+deletion before the destination receives its first create request, including
+attempts that fail under an earlier execution ID. It also checks a higher
+epoch, an empty source inventory and the original disk marker after each
+cold boot.
 
 Both hosts share one physical machine. On the disposable CI runner, the
 user manager fails to drop capabilities for Cloud Hypervisor. Only that

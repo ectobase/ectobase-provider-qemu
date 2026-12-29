@@ -359,34 +359,37 @@ func drain(t *testing.T, cell client.Client, host string, on bool) {
 	}
 }
 
-// Observe the first create attempt and the first acknowledged deletion
-// of each execution. Checking only the inventories after a drain misses a
-// destination that starts before the source lets go.
-type handoffs struct {
-	mu               sync.Mutex
-	starts, releases map[string]int
+// Record every create attempt and acknowledged deletion at its runtime.
+// A retry can get a different execution ID for the same Machine.
+type runtimeEvent struct {
+	host               *grpc.ClientConn
+	machine, execution string
+	create             bool
 }
 
-func (h *handoffs) first(events map[string]int, id string) bool {
+type handoffs struct {
+	mu     sync.Mutex
+	events []runtimeEvent
+}
+
+func (h *handoffs) record(host *grpc.ClientConn, ref *machine.MachineRef, create bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if events[id] != 0 {
-		return false
-	}
-	events[id] = 1 + len(h.starts) + len(h.releases)
-	return true
+	h.events = append(h.events, runtimeEvent{host, ref.MachineId, ref.Id, create})
 }
 
 type observedRuntime struct {
-	grpc.ClientConnInterface
+	*grpc.ClientConn
 	order *handoffs
 }
 
 func (c observedRuntime) Invoke(ctx context.Context, method string, req, reply any, opts ...grpc.CallOption) error {
 	create, creating := req.(*machine.CreateMachineRequest)
-	first := creating && c.order.first(c.order.starts, create.Ref.Id)
-	err := c.ClientConnInterface.Invoke(ctx, method, req, reply, opts...)
-	if first || creating && err != nil {
+	if creating {
+		c.order.record(c.ClientConn, create.Ref, true)
+	}
+	err := c.ClientConn.Invoke(ctx, method, req, reply, opts...)
+	if creating {
 		result := reply.(*machine.CreateMachineResponse)
 		// Record only the execution ID, state and error. The Machine can
 		// contain credentials and the original request can include secrets.
@@ -396,7 +399,7 @@ func (c observedRuntime) Invoke(ctx context.Context, method string, req, reply a
 		fmt.Fprintf(os.Stderr, "UpdatePower %s: %s, %v\n", power.Ref.Id, power.Power, err)
 	}
 	if del, ok := req.(*machine.DeleteMachineRequest); ok && (err == nil || status.Code(err) == codes.NotFound) {
-		c.order.first(c.order.releases, del.Ref.Id)
+		c.order.record(c.ClientConn, del.Ref, false)
 	}
 	return err
 }
@@ -416,13 +419,73 @@ func (h *handoffs) moved(t *testing.T, central client.Client, g *compute.Machine
 	if next.Epoch <= old.Epoch {
 		t.Fatalf("epoch on %s = %d, want greater than %d", host, next.Epoch, old.Epoch)
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if release, start := h.releases[old.Id], h.starts[next.Id]; release == 0 || release >= start {
-		t.Fatalf("expected release of %s before starting %s, observed sequence %d and %d", old.Id, next.Id, release, start)
+	if err := h.offline(from, to, old, next); err != nil {
+		t.Fatal(err)
 	}
 	t.Log(g.Name, "restarted on", host, "at epoch", next.Epoch)
 	return next
+}
+
+func (h *handoffs) offline(from, to *grpc.ClientConn, old, next *machine.MachineRef) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var started, released bool
+	for _, event := range h.events {
+		if event.machine != old.MachineId {
+			continue
+		}
+		if event.host == from && event.execution == old.Id {
+			if event.create {
+				started = true
+			} else if started {
+				released = true
+			}
+		}
+		if started && event.host == to && event.create {
+			if !released {
+				return fmt.Errorf("destination attempted %s before source released %s", event.execution, old.Id)
+			}
+			if event.execution == next.Id {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("missing runtime events for %s to %s", old.Id, next.Id)
+}
+
+// Negative control for the ordering check. Use stopped machines and the
+// same gRPC observer as the computelets, without starting another cell.
+func TestMoveRejectsAnEarlyFailedAttempt(t *testing.T) {
+	order := &handoffs{}
+	runtime := func() (*grpc.ClientConn, machine.MachineRuntimeClient) {
+		conn := provider(t, os.Getenv("ECTOBASE_QEMU_RUNTIME"), os.Getenv("ECTOBASE_QEMU_FIRMWARE"))
+		return conn, machine.NewMachineRuntimeClient(observedRuntime{conn, order})
+	}
+	from, src := runtime()
+	to, dst := runtime()
+	old := &machine.MachineRef{MachineId: "vm", Id: "old", Epoch: 1}
+	early := &machine.MachineRef{MachineId: "vm", Id: "early", Epoch: 2}
+	next := &machine.MachineRef{MachineId: "vm", Id: "next", Epoch: 3}
+	spec := &machine.MachineSpec{Power: machine.Power_POWER_OFF, Resources: &machine.Resources{CpuMillis: 1000, MemoryBytes: 128 << 20}}
+	if _, err := src.CreateMachine(t.Context(), &machine.CreateMachineRequest{Ref: old, Mode: core.GrantMode_GRANT_MODE_ACTIVE, Spec: spec}); err != nil {
+		t.Fatal(err)
+	}
+	// The wrong host can acknowledge a deletion for the very same ID.
+	if _, err := dst.DeleteMachine(t.Context(), &machine.DeleteMachineRequest{Ref: old}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dst.CreateMachine(t.Context(), &machine.CreateMachineRequest{Ref: early, Mode: core.GrantMode_GRANT_MODE_ACTIVE}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("expected an invalid early attempt, got %v", err)
+	}
+	if _, err := src.DeleteMachine(t.Context(), &machine.DeleteMachineRequest{Ref: old}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dst.CreateMachine(t.Context(), &machine.CreateMachineRequest{Ref: next, Mode: core.GrantMode_GRANT_MODE_ACTIVE, Spec: spec}); err != nil {
+		t.Fatal(err)
+	}
+	if err := order.offline(from, to, old, next); err == nil {
+		t.Fatal("later success hid the early destination attempt")
+	}
 }
 
 func TestMixedCell(t *testing.T) {
@@ -447,7 +510,7 @@ func TestMixedCell(t *testing.T) {
 	})
 	c := env.Cells()[0]
 	cell := api(t, c.Config())
-	order := &handoffs{starts: map[string]int{}, releases: map[string]int{}}
+	order := &handoffs{}
 	for i, conn := range []*grpc.ClientConn{qemu, ch} {
 		disks.replaceComputelet(t, env, cell, c.Hosts()[i], observedRuntime{conn, order})
 	}

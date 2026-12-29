@@ -7,8 +7,7 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -17,6 +16,8 @@ concurrency:
 jobs:
   test:
     name: ${{ matrix.suite }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:

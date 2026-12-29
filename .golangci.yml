@@ -1,0 +1,13 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+version: "2"
+
+run:
+  build-tags: [integration, network, conformance, uefi, systemhost]
+
+formatters:
+  enable: [gofmt, goimports]
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/ectobase

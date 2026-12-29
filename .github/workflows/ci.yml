@@ -1,0 +1,79 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: ${{ matrix.suite }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [runtime, simulator, host]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: download-attempts = 10
+      - name: Check formatting, modules and Go tests
+        if: matrix.suite == 'runtime'
+        run: |
+          nix develop path:./nix --command make fmt tidy lint test
+          git diff --exit-code
+      - name: Start the runner's user manager
+        if: matrix.suite != 'host'
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export XDG_RUNTIME_DIR
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          for _ in {1..30}; do
+            if [ -S "$XDG_RUNTIME_DIR/bus" ]; then break; fi
+            sleep 1
+          done
+          systemctl --user show-environment >/dev/null
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
+      - name: Boot and restart guests
+        if: matrix.suite == 'runtime'
+        run: |
+          # Only the test shell's unshare needs to create user namespaces.
+          unshare=$(nix develop path:./nix --command sh -c 'readlink -f "$(command -v unshare)"')
+          if ! "$unshare" --user --map-root-user --net true; then
+            sudo apparmor_parser -a <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          $unshare flags=(unconfined) {
+            userns,
+          }
+          EOF
+          fi
+          nix develop path:./nix --command make test-network test-uefi test-conformance
+      - name: Move a Machine between QEMU and Cloud Hypervisor
+        if: matrix.suite == 'simulator'
+        # Both user units run the pinned test image as the runner account.
+        # This user manager cannot apply CH's additional unit restrictions.
+        env:
+          ECTOBASE_TEST_CH_NO_SANDBOX: "1"
+        run: nix develop path:./nix --command make test-simulator
+      - name: Check staged block I/O on a disposable host
+        if: matrix.suite == 'host'
+        run: nix develop path:./nix --command make test-host

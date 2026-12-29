@@ -68,6 +68,10 @@ jobs:
           nix develop path:./nix --command make test-network test-uefi test-conformance
       - name: Move a Machine between QEMU and Cloud Hypervisor
         if: matrix.suite == 'simulator'
+        # Both user units run the pinned test image as the runner account.
+        # This user manager cannot apply CH's additional unit restrictions.
+        env:
+          ECTOBASE_TEST_CH_NO_SANDBOX: "1"
         run: nix develop path:./nix --command make test-simulator
       - name: Check staged block I/O on a disposable host
         if: matrix.suite == 'host'

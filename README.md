@@ -139,9 +139,15 @@ deletion before the destination receives its first create request. It also
 checks a higher epoch, an empty source inventory and the original disk marker
 after each cold boot.
 
-Both hosts share one physical machine. This checks a compatible image and
-the offline path. It leaves physical GPU support, storage fencing across
-hosts and placement by guest requirements unverified.
+Both hosts share one physical machine. On the disposable CI runner, the
+user manager fails to drop capabilities for Cloud Hypervisor. Only that
+test step sets `ECTOBASE_TEST_CH_NO_SANDBOX=1`. Both VMMs then run the
+pinned guest with the runner account's privileges. Local runs keep Cloud
+Hypervisor's unit sandbox by default.
+
+The test covers offline moves of a compatible image. It leaves physical GPU
+support, storage fencing across hosts and placement by guest requirements
+unverified.
 
 [eri]: https://ectobase.dev/reference/eri/machine-runtime/
 [ch]: https://github.com/ectobase/ectobase-provider-cloud-hypervisor

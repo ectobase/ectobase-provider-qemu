@@ -429,7 +429,13 @@ func TestMixedCell(t *testing.T) {
 	ctrl.SetLogger(logr.Discard())
 	disks := &disks{dir: t.TempDir(), byVolume: map[string]string{}}
 	qemu := provider(t, os.Getenv("ECTOBASE_QEMU_RUNTIME"), os.Getenv("ECTOBASE_QEMU_FIRMWARE"))
-	ch := provider(t, os.Getenv("ECTOBASE_CH_RUNTIME"), os.Getenv("ECTOBASE_CH_FIRMWARE"), "--vm-writable-paths="+disks.dir, "--graceful-stop-timeout=3s")
+	chFlags := []string{"--vm-writable-paths=" + disks.dir, "--graceful-stop-timeout=3s"}
+	// The hosted runner's user manager fails at step CAPABILITIES before
+	// it can exec Cloud Hypervisor. Keep the default sandbox on local hosts.
+	if os.Getenv("ECTOBASE_TEST_CH_NO_SANDBOX") == "1" {
+		chFlags = append(chFlags, "--no-sandbox")
+	}
+	ch := provider(t, os.Getenv("ECTOBASE_CH_RUNTIME"), os.Getenv("ECTOBASE_CH_FIRMWARE"), chFlags...)
 	env, err := sim.Start(t.Context(), sim.Options{Cells: 1, HostsPerCell: 2})
 	if err != nil {
 		t.Fatal(err)
